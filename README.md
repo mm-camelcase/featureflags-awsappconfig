@@ -1,15 +1,24 @@
-# Feature Flags with AWS AppConfig
+<h1 align="center">Feature Flags with AWS AppConfig</h1>
 
-Design notes with code excerpts: how a Spring Boot application on AWS ECS reads feature flags from AWS AppConfig, and refreshes them when an SQS message reports a step in a flag deployment. The Java and Terraform here are extracts and do not build as a standalone project.
+<p align="center">
+  <strong>How a Spring Boot service reads feature flags from AWS AppConfig.</strong><br>
+  Design notes with code excerpts. The application runs on AWS ECS and refreshes its flags when an SQS message reports a step in a flag deployment.
+</p>
 
-| | |
-| --- | --- |
-| **Status** | Design notes with code excerpts. Not a runnable project. See [Limits](#limits). |
-| **Stack** | Java, Spring Boot, AWS SDK for Java v2, Terraform, AWS AppConfig, SQS, CloudWatch |
-| **Run it** | Nothing to run. These are notes with excerpts. |
-| **Check it** | `make check`. Format and syntax only. |
-| **For agents** | [`AGENTS.md`](AGENTS.md) |
-| **Licence** | No licence file. |
+<p align="center">
+  <img alt="Spring Boot" src="https://img.shields.io/badge/Spring_Boot-6DB33F?logo=springboot&logoColor=white">
+  <img alt="AWS AppConfig" src="https://img.shields.io/badge/AWS_AppConfig-FF9900">
+  <img alt="Terraform" src="https://img.shields.io/badge/Terraform-844FBA?logo=terraform&logoColor=white">
+</p>
+
+<p align="center">
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#application-code">Application code</a> ·
+  <a href="#example-flags">Example flags</a> ·
+  <a href="#considerations">Considerations</a> ·
+  <a href="#limits">Limits</a> ·
+  <a href="AGENTS.md">For agents</a>
+</p>
 
 <p align="center">
   <picture>
@@ -17,6 +26,10 @@ Design notes with code excerpts: how a Spring Boot application on AWS ECS reads 
     <img src="docs/readme/overview-light.svg" width="560" alt="Diagram: A flag deployment in AWS AppConfig reaches an action point and the SQS extension sends an event to the cc-poc-appconfig queue. In the Spring Boot service, whose code is the excerpts in impl/, the listener checks the application, environment and profile IDs, the poller cancels any earlier session and starts a new one, and the polling task calls GetLatestConfiguration on AppConfig until the response is empty. New data replaces the in-memory flag state, then the observers run.">
   </picture>
 </p>
+
+**Status:** design notes with code excerpts. Not a runnable project: the Java and Terraform here are extracts and do not build as a standalone project. See [Limits](#limits).
+
+**Stack:** Java, Spring Boot, AWS SDK for Java v2, Terraform, AWS AppConfig, SQS, CloudWatch.
 
 ## What it shows
 
@@ -396,6 +409,7 @@ public class FeatureFlaggedServiceModule {
 - The observer in `impl/LogLevelObserver.java` is a stub.
 - The four ways of switching on `newFeature` are snippets only, and the application code for `badFeature` is not included.
 - If multiple task or container instances are required, an SNS AppConfig extension integration should be used instead of SQS.
+- There is no licence file.
 
 ## Work on it
 
