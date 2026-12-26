@@ -1,133 +1,51 @@
-## Feature Flags with AWS AppConfig
+# Feature Flags with AWS AppConfig
 
-Design notes with code excerpts. The Java and Terraform here are extracts and do not build as a standalone project.
+Design notes with code excerpts: how a Spring Boot application on AWS ECS reads feature flags from AWS AppConfig, and refreshes them when an SQS message reports a step in a flag deployment. The Java and Terraform here are extracts and do not build as a standalone project.
 
-### Overview
+| | |
+| --- | --- |
+| **Status** | Design notes with code excerpts. Not a runnable project. See [Limits](#limits). |
+| **Stack** | Java, Spring Boot, AWS SDK for Java v2, Terraform, AWS AppConfig, SQS, CloudWatch |
+| **Run it** | Nothing to run. These are notes with excerpts. |
+| **Check it** | `make check`. Format and syntax only. |
+| **For agents** | [`AGENTS.md`](AGENTS.md) |
+| **Licence** | No licence file. |
 
-This walk-through describes how to implement and configure feature flags in a standalone Spring Boot application backed by AWS AppConfig. The design targets an application running on AWS ECS. The application itself and its task definition are not included here.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/overview-dark.svg">
+    <img src="docs/readme/overview-light.svg" width="560" alt="Diagram: A flag deployment in AWS AppConfig reaches an action point and the SQS extension sends an event to the cc-poc-appconfig queue. In the Spring Boot service, whose code is the excerpts in impl/, the listener checks the application, environment and profile IDs, the poller cancels any earlier session and starts a new one, and the polling task calls GetLatestConfiguration on AppConfig until the response is empty. New data replaces the in-memory flag state, then the observers run.">
+  </picture>
+</p>
+
+## What it shows
+
+- **A refresh started by a message.** AppConfig's SQS extension sends an event at each deployment action point: [`infra/appconfig-sqs.tf`](infra/appconfig-sqs.tf). The listener checks the event is for this application and starts a polling session: [`impl/AppConfigListener.java`](impl/AppConfigListener.java).
+- **Polling by AppConfig's rules.** A session polls until the response is empty. A new event cancels the session in progress and starts another, with one [known gap](#limits): [`impl/AppConfigPoller.java`](impl/AppConfigPoller.java), [`impl/AppConfigPollingTask.java`](impl/AppConfigPollingTask.java).
+- **Flag state kept apart from decision points.** One service holds the flags in memory and tells observers when they change: [`impl/AppConfigsService.java`](impl/AppConfigsService.java).
+- **Rollback on a CloudWatch alarm.** The AppConfig environment monitors an alarm on `ERROR` log lines. If the alarm is triggered during a deployment, AppConfig rolls the configuration back: [`infra/appconfig.tf`](infra/appconfig.tf), [`infra/alarms.tf`](infra/alarms.tf), [`infra/iam.tf`](infra/iam.tf).
+
+## How it works
 
 The code excerpts are in two folders:
 
-| **Repo** | **Description** |
-|----------------|-----------------|
-| [Sample Application Code](impl/)  | Implementation code necessary for a Spring Boot application to interact with AWS AppConfig.  |
-| [Infrastructure as Code](infra/)  | Configurations for defining the necessary infrastructure required for a feature flag implementation using AWS AppConfig. Resources include AppConfig’s application, environments, configuration profiles, extension associations, and IAM permissions.   | 
- 
-### About Feature Flags
- 
-_(aka Feature Toggles, Feature Flippers, Feature Switch, Feature Controls, Feature Bits, Release Toggles, Conditional Features)_  
-  
-A feature flag is used to enable or disable functionality without deploying code. New features can be deployed without making them visible to 
-users. Feature flags help decouple deployment from release.
-  
-Feature toggles can be [categorized](https://martinfowler.com/articles/feature-toggles.html#CategoriesOfToggles) as
+- [`impl/`](impl/): the code a Spring Boot application needs to interact with AWS AppConfig.
+- [`infra/`](infra/): Terraform for a feature flag set-up with AWS AppConfig. It has the AppConfig application, environment, configuration profiles and extension association, and the IAM permissions.
 
-
-**Release toggles** - These toggles are used to hide incomplete features from groups of users or from all users.  
-**Experiment toggles** - This type is used for A/B testing.  
-**Ops toggles** - These toggles are used to control the operational aspects of a system.  
-**Permissioning toggles** - This type is used to manage what features are available for different groups of users (e.g., premium users).  
-
-
-### Infrastructure Setup
-- To configure AWS AppConfig to work with your application, you set up three types of resources
-  - **Application** - an organizational construct like a folder
-  - **Environment** - a logical deployment group of an AppConfig application… e.g. `dev` or `preprod`. You can configure Amazon CloudWatch 
-alarms for each environment. The system monitors alarms during a configuration deployment. If an alarm is triggered, the system rolls 
-back the configuration.
-  - **Configuration profile** - a set of configurations or feature flags. There are 2 types…
-    - _**Feature Flags**_ - A predefined format for defining feature flags. Configs are stored in AppConfig storage. Validated against a predefined 
-schema.
-    - _**Freeform**_ - Create configurations in YAML, JSON or text. Can be stored in S3, Systems Manager or Parameter Store. Validators need to be configured manually.
-- For this [example](infra/appconfig.tf) we defined the following resources:
-  - 1 application
-  - 1 environment (dev)
-  - 2 configuration profiles (sandbox & live)
-- To allow the application running in ECS to listen for SQS messages and retrieve AppConfig data the service's ECS task role needs the following IAM policy.
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": [
-        "appconfig:GetLatestConfiguration",
-        "appconfig:StartConfigurationSession",
-        "sqs:GetQueueUrl",
-        "sqs:DeleteMessage",
-        "sqs:ReceiveMessage",
-        "sqs:GetQueueAttributes"
-      ],
-      "Resource": "*"
-    }
-  ]
-}
-```
-
-To allow AppConfig deployment rollbacks triggered by CloudWatch alarms, configure the following [IAM roles and policy](infra/iam.tf#L38-L75)
-
-```hcl
-resource "aws_iam_policy" "cc_poc_rollback" {
-  name        = "cc-poc-rollback-policy"  
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Action = ["cloudwatch:DescribeAlarms"]
-        Effect   = "Allow"
-        Resource = "*"
-      },
-    ]
-  })
-}  
-
-resource "aws_iam_role" "cc_poc_rollback" {
-  name = "cc-poc-rollback-role"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Action = "sts:AssumeRole"
-        Effect = "Allow"
-        Sid    = ""
-        Principal = {
-          Service = "appconfig.amazonaws.com"
-        }
-      },
-    ]
-  })
-}  
-
-resource "aws_iam_role_policy_attachment" "cc_poc_rollback" {
-  policy_arn = aws_iam_policy.cc_poc_rollback.arn
-  role       = aws_iam_role.cc_poc_rollback.name
-}
-```
-
-
-- When deployed check the [AppConfig console](https://eu-central-1.console.aws.amazon.com/systems-manager/appconfig/?region=eu-central-1)  
-
-| ![AppConfig console showing the cc-poc-app application with its sandbox and live feature flag profiles](assets/images/appconfig1.png) | ![AppConfig console showing the Environments tab with the dev environment ready for deployment](assets/images/appconfig2.png) | ![AppConfig console showing the badFeature, newPersonFeature and logLevels flags in the sandbox profile, all enabled](assets/images/appconfig3.png) |
-|--------------------------------------|------------------------------------------|------------------------------------------|
-| **Config Profiles & Feature Flags**                          | **Environments**                            | **Flags**                            |
-
-
-
-## How AppConfig works in your application
+The application itself and its ECS task definition are not included here.
 
 ### Vanilla behaviour
-The application sets up a client-side AppConfig session and intermittently polls for updates to feature flag data. When the
-- response returns data, the server-side data has been updated and your app should reflect that
-- response is empty, you already have the latest data
+
+The application sets up a client-side AppConfig session and intermittently polls for updates to feature flag data.
+
+- When the response returns data, the server-side data has been updated and your app should reflect that.
+- When the response is empty, you already have the latest data.
 
 ### AppConfig integrated with AWS messaging
 
-> :information_source: **Info:** AWS AppConfig has [extension](https://docs.aws.amazon.com/appconfig/latest/userguide/working-with-appconfig-extensions-about-predefined.html) functionality that can help you integrate the AWS AppConfig workflow with other internal AWS services such as [SQS](https://docs.aws.amazon.com/appconfig/latest/userguide/working-with-appconfig-extensions-about-predefined-notification-sqs.html) & [SNS](https://docs.aws.amazon.com/appconfig/latest/userguide/working-with-appconfig-extensions-about-predefined-notification-sns.html), and also external services such as [Jira](https://aws.amazon.com/blogs/mt/tracking-feature-flags-in-jira-with-aws-appconfig/).
+AWS AppConfig has [extension](https://docs.aws.amazon.com/appconfig/latest/userguide/working-with-appconfig-extensions-about-predefined.html) functionality that can integrate the AppConfig workflow with other AWS services such as [SQS](https://docs.aws.amazon.com/appconfig/latest/userguide/working-with-appconfig-extensions-about-predefined-notification-sqs.html) and [SNS](https://docs.aws.amazon.com/appconfig/latest/userguide/working-with-appconfig-extensions-about-predefined-notification-sns.html), and with external services such as [Jira](https://aws.amazon.com/blogs/mt/tracking-feature-flags-in-jira-with-aws-appconfig/).
 
-
-The AWS AppConfig [configuration](infra/appconfig-sqs.tf) in the example code has been integrated with the SQS [extension](https://docs.aws.amazon.com/appconfig/latest/userguide/working-with-appconfig-extensions-about-predefined-notification-sqs.html) and will send messages to the `cc-poc-appconfig` SQS queue for the following AppConfig action points…
-
+The AppConfig [configuration](infra/appconfig-sqs.tf) in the example code is integrated with the SQS extension. It sends messages to the `cc-poc-appconfig` SQS queue for these AppConfig action points:
 
 - `ON_DEPLOYMENT_START`
 - `ON_DEPLOYMENT_STEP`
@@ -135,15 +53,19 @@ The AWS AppConfig [configuration](infra/appconfig-sqs.tf) in the example code ha
 - `ON_DEPLOYMENT_COMPLETE`
 - `ON_DEPLOYMENT_ROLLED_BACK`
 
-
 The application must then request the latest data from AppConfig.
 
-> :warning: **Note:** Although AppConfig can integrate with AWS messaging, the vanilla polling rules must still be followed. This is the client application behavior:
-> - Event is detected in the application
-> - Application starts asynchronous polling session
-> - Application polls until no data is returned in the response
-> - Polling ends  
->If an event arrives while polling is in progress the current polling session is cancelled and a new one is started.
+> [!IMPORTANT]
+> Although AppConfig can integrate with AWS messaging, the vanilla polling rules must still be followed.
+
+This is the client application behaviour:
+
+1. An event is detected in the application.
+2. The application starts an asynchronous polling session.
+3. The application polls until no data is returned in the response.
+4. Polling ends.
+
+If an event arrives while polling is in progress, the current polling session is cancelled and a new one is started.
 
 The sequence below follows the code in [impl/](impl/).
 
@@ -186,26 +108,117 @@ sequenceDiagram
 
 Known gap: cancelling a session interrupts its thread, but the polling loop in [AppConfigPollingTask](impl/AppConfigPollingTask.java) does not exit on interrupt.
 
+## AppConfig resources
 
-## Application Configuration
-The example code in this guide adds Feature Flag functionality to a sample client.  
-The following libraries were used…
+To configure AWS AppConfig to work with your application, you set up three types of resources:
 
-| **Dependency** | **Maven Library** | **Description** |
-|----------------|-----------------|------------------|
-| [AppConfigData](https://sdk.amazonaws.com/java/api/latest/software/amazon/awssdk/services/appconfigdata/package-summary.html)  | `appconfigdata`   | The AWS Java SDK for App Config Data module holds the client classes that are used for communicating with App Config Data.   **Note:** This package is from the [AWS SDK v2](https://github.com/aws/aws-sdk-java-v2) which Amazon recommends using going forward… i.e. do not use older v1 libs  |
-| [Spring Cloud for AWS Messaging Starter](https://www.baeldung.com/spring-cloud-aws-messaging)  | `spring-cloud-starter-aws-messaging`   | AWS SQS (Simple Queue Service) & SNS (Simple Notification Service) messaging support  |
-| [Jackson Databind](https://github.com/FasterXML/jackson-databind)  | `jackson-databind`   | General-purpose data-binding functionality  |
+- **Application**: an organizational construct like a folder.
+- **Environment**: a logical deployment group of an AppConfig application, for example `dev` or `preprod`. You can configure Amazon CloudWatch alarms for each environment. The system monitors alarms during a configuration deployment. If an alarm is triggered, the system rolls back the configuration.
+- **Configuration profile**: a set of configurations or feature flags. There are two types:
+  - **Feature Flags**: a predefined format for defining feature flags. Configs are stored in AppConfig storage and validated against a predefined schema.
+  - **Freeform**: configurations in YAML, JSON or text. They can be stored in S3, Systems Manager or Parameter Store. Validators need to be configured manually.
 
+For this [example](infra/appconfig.tf) we defined the following resources:
 
+- 1 application
+- 1 environment (dev)
+- 2 configuration profiles (sandbox and live)
 
-The implementation consists of...
+The application running in ECS must listen for SQS messages and retrieve AppConfig data. For that, the service's ECS task role needs an IAM policy.
 
-- a [listener](impl/AppConfigListener.java#L27) that listens for SQS events associated with the AppConfig configuration
-  > :information_source: **Info:** If multiple task/container instances are required a SNS AppConfig extension integration should be used.
-- a [service](impl/AppConfigRequestService.java#L26) that can retrieve App Config Data
+<details>
+<summary><strong>IAM policy for the ECS task role</strong></summary>
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "appconfig:GetLatestConfiguration",
+        "appconfig:StartConfigurationSession",
+        "sqs:GetQueueUrl",
+        "sqs:DeleteMessage",
+        "sqs:ReceiveMessage",
+        "sqs:GetQueueAttributes"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+</details>
+
+To allow AppConfig deployment rollbacks triggered by CloudWatch alarms, configure the [IAM roles and policy](infra/iam.tf#L38-L76) below. The alarm is in [`infra/alarms.tf`](infra/alarms.tf). It watches the service's log group for lines that match `ERROR`.
+
+<details>
+<summary><strong>Terraform for the rollback role and policy</strong></summary>
+
+```hcl
+resource "aws_iam_policy" "cc_poc_rollback" {
+  name        = "cc-poc-rollback-policy"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = ["cloudwatch:DescribeAlarms"]
+        Effect   = "Allow"
+        Resource = "*"
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role" "cc_poc_rollback" {
+  name = "cc-poc-rollback-role"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = "sts:AssumeRole"
+        Effect = "Allow"
+        Sid    = ""
+        Principal = {
+          Service = "appconfig.amazonaws.com"
+        }
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "cc_poc_rollback" {
+  policy_arn = aws_iam_policy.cc_poc_rollback.arn
+  role       = aws_iam_role.cc_poc_rollback.name
+}
+```
+
+</details>
+
+When deployed, check the [AppConfig console](https://eu-central-1.console.aws.amazon.com/systems-manager/appconfig/?region=eu-central-1).
+
+| ![AppConfig console showing the cc-poc-app application with its sandbox and live feature flag profiles](assets/images/appconfig1.png) | ![AppConfig console showing the Environments tab with the dev environment ready for deployment](assets/images/appconfig2.png) | ![AppConfig console showing the badFeature, newPersonFeature and logLevels flags in the sandbox profile, all enabled](assets/images/appconfig3.png) |
+| --- | --- | --- |
+| **Config Profiles & Feature Flags** | **Environments** | **Flags** |
+
+## Application code
+
+The example code in this guide adds feature flag functionality to a sample client. The following libraries were used:
+
+| Dependency | Maven library | Description |
+| --- | --- | --- |
+| [AppConfigData](https://sdk.amazonaws.com/java/api/latest/software/amazon/awssdk/services/appconfigdata/package-summary.html) | `appconfigdata` | The client classes for communicating with AppConfig Data. This package is from the [AWS SDK v2](https://github.com/aws/aws-sdk-java-v2), which Amazon recommends using going forward. Do not use the older v1 libraries. |
+| [Spring Cloud for AWS Messaging Starter](https://www.baeldung.com/spring-cloud-aws-messaging) | `spring-cloud-starter-aws-messaging` | AWS SQS (Simple Queue Service) and SNS (Simple Notification Service) messaging support |
+| [Jackson Databind](https://github.com/FasterXML/jackson-databind) | `jackson-databind` | General-purpose data-binding functionality |
+
+The implementation consists of:
+
+- a [listener](impl/AppConfigListener.java#L30) that listens for SQS events associated with the AppConfig configuration
+- a [service](impl/AppConfigRequestService.java) that can retrieve AppConfig data
 - a [service](impl/AppConfigsService.java) that stores feature flag state in memory
-- properties in `application.yml`
+- a deprecated timer-based poller, [`AwsAppConfigScheduler`](impl/AwsAppConfigScheduler.java), switched off in favour of the SQS listener
+- properties in `application.yml`:
 
 ```yml
 awsappconfig:
@@ -216,42 +229,57 @@ awsappconfig:
   sqs-queue-name: cc-poc-appconfig
 ```
 
-### Example Feature Flags
+> [!NOTE]
+> If multiple task or container instances are required, an SNS AppConfig extension integration should be used.
+
+## Example flags
 
 Example flags used in these notes:
 
-| **Key/Name** | **Description** |
-|----------------|-----------------|
-| `logLevels`  | Intended to override the default log level with `INFO`, `WARN` or `DEBUG` (values validated by AppConfig). The observer in `impl/LogLevelObserver.java` is a stub.  |
-| `newFeature`  | Used in the README snippets below to show four ways of switching behaviour: <br> - [Conditional](#conditional) <br> - [Replace Method](#replace-method) <br> - [Replace Bean](#replace-bean) <br> - [Replace Module](#replace-module) <br> These are snippets only. The classes are not in `impl/`. |
-| `newPersonFeature`  | When true will add a new field to a Person model, if the target person is a member the associated list of clients  |
-| `badFeature`  | Intended to throw errors to the logs so that a CloudWatch alarm rolls the deployment back. The alarm and rollback role are in `infra/`. The application code for this flag is not included.  |
+| Key/Name | Description |
+| --- | --- |
+| `logLevels` | Intended to override the default log level with `INFO`, `WARN` or `DEBUG` (values validated by AppConfig). The observer in `impl/LogLevelObserver.java` is a stub. |
+| `newFeature` | Used in the snippets under [Toggles in the core](#toggles-in-the-core) to show four ways of switching behaviour: conditional, replace method, replace bean and replace module. These are snippets only. The classes are not in `impl/`. |
+| `newPersonFeature` | When true will add a new field to a Person model, if the target person is a member the associated list of clients |
+| `badFeature` | Intended to throw errors to the logs so that a CloudWatch alarm rolls the deployment back. The alarm and rollback role are in `infra/`. The application code for this flag is not included. |
 
+## About feature flags
 
-### Implementation Strategies
+A feature flag is used to enable or disable functionality without deploying code. New features can be deployed without making them visible to users. Feature flags help decouple deployment from release. They are also called feature toggles.
 
-There are some recommended guidelines to help feature flag functionality in the codebase from becoming messy or turning into technical debt.
-- _De-Couple decision points from the feature flag logic_ - in the example code feature flag state is [updated independently](impl/AppConfigListener.java) from decision points.
-- _Inversion of control_ - further decouple modules from the feature flagging system using [IoC](https://www.baeldung.com/inversion-control-and-dependency-injection-in-spring)
-- _Minimize conditionals_ - keep the codebase maintainable by avoiding directly adding `if-else` statement blocks to code. Especially if a feature is long lived or requires several toggles.
+Feature toggles can be [categorized](https://martinfowler.com/articles/feature-toggles.html#CategoriesOfToggles) as:
 
-#### Toggles at the edge
+- **Release toggles**: used to hide incomplete features from groups of users or from all users.
+- **Experiment toggles**: used for A/B testing.
+- **Ops toggles**: used to control the operational aspects of a system.
+- **Permissioning toggles**: used to manage what features are available for different groups of users, for example premium users.
 
-Placing toggles points in the UI or controllers are appropriate when
+## Using a flag in code
+
+Some recommended guidelines stop feature flag code from becoming messy or turning into technical debt:
+
+- **Decouple decision points from the feature flag logic.** In the example code, feature flag state is [updated independently](impl/AppConfigListener.java) from decision points.
+- **Inversion of control.** Further decouple modules from the feature flagging system using [IoC](https://www.baeldung.com/inversion-control-and-dependency-injection-in-spring).
+- **Minimize conditionals.** Keep the codebase maintainable by not adding `if-else` blocks directly to code, especially if a feature is long lived or requires several toggles.
+
+### Toggles at the edge
+
+Placing toggle points in the UI or controllers is appropriate when:
+
 - you want to show or hide UI elements
 - the toggle requires a per-request context
 - the toggle requires a per-user context
 
 An [advantage](https://martinfowler.com/articles/feature-toggles.html#TogglesAtTheEdge) of placing toggle points at the edge is that it keeps fiddly conditional logic out of the core of the system.
 
+### Toggles in the core
 
-#### Toggles in the core
+Four examples of lower-level toggles. They are snippets only. The classes are not in `impl/`.
 
-Some examples of lower level toggle...
+<details>
+<summary><strong>Conditional: a simple <code>if</code> block</strong></summary>
 
-##### Conditional
-
-In some very simple cases maybe a simple conditional block is appropriate
+In some very simple cases a simple conditional block may be appropriate.
 
 ```java
 ...
@@ -267,7 +295,10 @@ public String doSomething() {
 ...
 ```
 
-##### Replace Method
+</details>
+
+<details>
+<summary><strong>Replace method: a proxy between two implementations</strong></summary>
 
 To replace functionality on the method level we can introduce an interface for the target method(s), then implement a "proxy" between two (or more) implementations of that interface.
 
@@ -293,7 +324,10 @@ public String doSomething() {
 ...
 ```
 
-##### Replace Bean
+</details>
+
+<details>
+<summary><strong>Replace bean: a Spring <code>FactoryBean</code></strong></summary>
 
 To replace a whole bean based on a feature flag we can leverage Spring's FactoryBean interface. Each time a bean defined using the FactoryBean method is required by another bean in the application context, Spring will ask the FactoryBean for that bean.
 
@@ -311,9 +345,12 @@ public class FeatureFlaggedService extends FeatureFlagFactoryBean<Service> {
 }
 ```
 
-##### Replace Module
+</details>
 
-The FactoryBean interface can be used to replace a set of beans also
+<details>
+<summary><strong>Replace module: a set of beans</strong></summary>
+
+The FactoryBean interface can be used to replace a set of beans also.
 
 ```java
 @Configuration
@@ -340,6 +377,8 @@ public class FeatureFlaggedServiceModule {
 ...
 ```
 
+</details>
+
 ## Considerations
 
 - keep toggle logic simple, don't cascade multiple feature flags
@@ -347,12 +386,32 @@ public class FeatureFlaggedServiceModule {
 - feature flags will add complexity to testing/automation
 - App Config Data connectivity can be encapsulated in a Spring Boot Starter?
 
+## Limits
 
-## References
-https://martinfowler.com/articles/feature-toggles.html  
-https://launchdarkly.com/blog/what-are-feature-flags/  
-https://reflectoring.io/spring-boot-feature-flags/  
-https://aws.amazon.com/blogs/mt/best-practices-for-validating-aws-appconfig-feature-flags-and-configuration-data/  
-https://launchdarkly.com/blog/operational-flags-best-practices/  
-https://aws.amazon.com/blogs/mt/tracking-feature-flags-in-jira-with-aws-appconfig  
+- The Java and Terraform are extracts. They do not build as a standalone project. The application itself and its ECS task definition are not included.
+- The classes, libraries, variables, modules and template files that the excerpts refer to are not in this repo.
+- `make check` checks format and syntax only. Nothing compiles the Java and nothing validates the Terraform. There are no tests.
+- Known gap: cancelling a polling session interrupts its thread, but the polling loop does not exit on interrupt.
+- The polling loop has no maximum number of polls. It is a to-do in the code.
+- The observer in `impl/LogLevelObserver.java` is a stub.
+- The four ways of switching on `newFeature` are snippets only, and the application code for `badFeature` is not included.
+- If multiple task or container instances are required, an SNS AppConfig extension integration should be used instead of SQS.
 
+## Work on it
+
+```bash
+make check
+```
+
+`make check` checks the format and syntax of `infra/*.tf` and the syntax of `impl/*.java`. It needs `terraform` and `javac` on the PATH. It uses no network and no AWS account.
+
+Coding agents: read [`AGENTS.md`](AGENTS.md) first. It has the commands, the layering and the rules for this repo.
+
+## Related
+
+- [Feature toggles](https://martinfowler.com/articles/feature-toggles.html) (martinfowler.com)
+- [What are feature flags?](https://launchdarkly.com/blog/what-are-feature-flags/) (LaunchDarkly)
+- [Spring Boot feature flags](https://reflectoring.io/spring-boot-feature-flags/) (reflectoring.io)
+- [Best practices for validating AWS AppConfig feature flags and configuration data](https://aws.amazon.com/blogs/mt/best-practices-for-validating-aws-appconfig-feature-flags-and-configuration-data/) (AWS blog)
+- [Operational flags best practices](https://launchdarkly.com/blog/operational-flags-best-practices/) (LaunchDarkly)
+- [Tracking feature flags in Jira with AWS AppConfig](https://aws.amazon.com/blogs/mt/tracking-feature-flags-in-jira-with-aws-appconfig) (AWS blog)
