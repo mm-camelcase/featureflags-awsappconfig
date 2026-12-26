@@ -20,16 +20,18 @@
   <a href="AGENTS.md">For agents</a>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/overview-dark.svg">
-    <img src="docs/readme/overview-light.svg" width="560" alt="Diagram: A flag deployment in AWS AppConfig reaches an action point and the SQS extension sends an event to the cc-poc-appconfig queue. In the Spring Boot service, whose code is the excerpts in impl/, the listener checks the application, environment and profile IDs, the poller cancels any earlier session and starts a new one, and the polling task calls GetLatestConfiguration on AppConfig until the response is empty. New data replaces the in-memory flag state, then the observers run.">
-  </picture>
-</p>
-
 **Status:** design notes with code excerpts. Not a runnable project: the Java and Terraform here are extracts and do not build as a standalone project. See [Limits](#limits).
 
 **Stack:** Java, Spring Boot, AWS SDK for Java v2, Terraform, AWS AppConfig, SQS, CloudWatch.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/flow-dark.svg">
+    <img src="docs/flow-light.svg" width="560" alt="Animated diagram. On the left is AWS: a flag deployment in AppConfig sends an event to the queue, and AppConfig gives a session token and flag data when asked. In the middle is the Spring Boot service, whose code is the excerpts in impl/: listener, poller, polling task, flag state and observers. The listener ignores an event whose IDs do not match. The poller calls cancel on the session in progress, asks AppConfig for a session token and starts a polling task. The polling task asks AppConfig for flag data. New data replaces the flag state in memory and the observers get the new state. The task waits and asks again, and polling ends on an empty response. Known gap: the cancel cuts the wait short and does not end the loop. These are design notes with code excerpts that do not build as a standalone project.">
+  </picture>
+</p>
+
+The dots are illustrations, not a replay of real deployments. [How it works](#how-it-works) and [Limits](#limits) say the same in text.
 
 ## What it shows
 
