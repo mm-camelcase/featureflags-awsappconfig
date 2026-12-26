@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 484" width="560" height="484" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif">
+<title id="t">How the feature flag refresh works</title>
+<desc id="d">A flag deployment in AWS AppConfig reaches an action point and the SQS extension sends an event to the cc-poc-appconfig queue. In the Spring Boot service, whose code is the excerpts in impl/, the listener checks the application, environment and profile IDs, the poller cancels any earlier session and starts a new one, and the polling task calls GetLatestConfiguration on AppConfig until the response is empty. New data replaces the in-memory flag state, then the observers run.</desc>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#6b645c"/></marker>
+<marker id="b" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0 0 5 10 10z" fill="#6b645c"/></marker>
+<style>
+.l{font-size:11px;font-weight:600;letter-spacing:1.4px;fill:#6b645c}
+.t{font-size:16px;font-weight:600;fill:#16130f}
+.n{font-size:12.5px;fill:#6b645c}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:12.5px;font-weight:600;fill:#c2410c}
+.w{font-size:11.5px;font-weight:600;fill:#c2410c}
+</style>
+</defs>
+<rect x="1" y="1" width="558" height="482" rx="14" fill="#fffdf9" stroke="#d8d0c4" stroke-width="2"/>
+<rect x="100" y="18" width="360" height="58" rx="10" fill="#ffffff" stroke="#d8d0c4"/>
+<text class="l" x="118" y="40">AWS APPCONFIG</text>
+<text class="t" x="118" y="63">Flag deployment</text>
+<text class="n" x="442" y="63" text-anchor="end">SQS extension</text>
+<line x1="280" y1="78" x2="280" y2="102" stroke="#6b645c" stroke-width="1.5" marker-end="url(#a)"/>
+<text class="w" x="292" y="95">event at each action point</text>
+<rect x="100" y="106" width="360" height="58" rx="10" fill="#ffffff" stroke="#d8d0c4"/>
+<text class="l" x="118" y="128">SQS QUEUE</text>
+<text class="t" x="118" y="151">cc-poc-appconfig</text>
+<line x1="280" y1="166" x2="280" y2="190" stroke="#6b645c" stroke-width="1.5" marker-end="url(#a)"/>
+<text class="w" x="292" y="183">message</text>
+<rect x="20" y="194" width="520" height="184" rx="12" fill="#f7f4ec" stroke="#cfc6b8"/>
+<circle cx="42" cy="216" r="4.5" fill="#c2410c"/>
+<text class="l" x="54" y="220">SPRING BOOT SERVICE</text>
+<text class="n" x="522" y="220" text-anchor="end">excerpts in impl/</text>
+<rect x="36" y="234" width="153.333" height="82" rx="9" fill="#ffffff" stroke="#d8d0c4"/>
+<text class="t" x="50" y="260">Listener</text>
+<text class="n" x="50" y="281">checks app, env</text>
+<text class="n" x="50" y="299">and profile IDs</text>
+<line x1="191.333" y1="275" x2="199.333" y2="275" stroke="#6b645c" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="203.333" y="234" width="153.333" height="82" rx="9" fill="#ffffff" stroke="#d8d0c4"/>
+<text class="t" x="217.333" y="260">Poller</text>
+<text class="n" x="217.333" y="281">cancels the old</text>
+<text class="n" x="217.333" y="299">session, starts one</text>
+<line x1="358.667" y1="275" x2="366.667" y2="275" stroke="#6b645c" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="370.667" y="234" width="153.333" height="82" rx="9" fill="#ffffff" stroke="#d8d0c4"/>
+<text class="t" x="384.667" y="260">Polling task</text>
+<text class="n" x="384.667" y="281">polls until the</text>
+<text class="n" x="384.667" y="299">response is empty</text>
+<rect x="36" y="328" width="488" height="34" rx="8" fill="none" stroke="#d8d0c4" stroke-dasharray="3 4"/>
+<text class="n" x="50" y="350">New data replaces the in-memory flag state, then observers run</text>
+<line x1="280" y1="384" x2="280" y2="404" stroke="#6b645c" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#b)"/>
+<text class="w" x="292" y="397">GetLatestConfiguration</text>
+<rect x="100" y="408" width="360" height="58" rx="10" fill="#ffffff" stroke="#d8d0c4"/>
+<text class="l" x="118" y="430">AWS APPCONFIG</text>
+<text class="t" x="118" y="453">Flag data</text>
+<text class="n" x="442" y="453" text-anchor="end">empty when nothing is new</text>
+</svg>
