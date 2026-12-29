@@ -68,7 +68,7 @@ public class AwsAppConfigScheduler {
                     .configurationProfileIdentifier(configurationProfileIdentifier)
                     .build()).initialConfigurationToken();
 
-        log.debug("init Token: " + sessionToken);
+        log.debug("AppConfig configuration session started");
     }
 
     /*@Scheduled(fixedRate = 30000) // 30 secs
