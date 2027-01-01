@@ -45,6 +45,7 @@ public class AppConfigPollingTask {
             } catch (InterruptedException e) {
                 log.info("****************** polling stopped early ****************** ");
                 Thread.currentThread().interrupt();
+                break;
             }
         }
 

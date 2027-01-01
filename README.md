@@ -27,7 +27,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/flow-dark.svg">
-    <img src="docs/flow-light.svg" width="560" alt="Animated diagram. On the left is AWS: a flag deployment in AppConfig sends an event to the queue, and AppConfig gives a session token and flag data when asked. In the middle is the Spring Boot service, whose code is the excerpts in impl/: listener, poller, polling task, flag state and observers. The listener ignores an event whose IDs do not match. The poller calls cancel on the session in progress, asks AppConfig for a session token and starts a polling task. The polling task asks AppConfig for flag data. New data replaces the flag state in memory and the observers get the new state. The task waits and asks again, and polling ends on an empty response. Known gap: the cancel cuts the wait short and does not end the loop. These are design notes with code excerpts that do not build as a standalone project.">
+    <img src="docs/flow-light.svg" width="560" alt="Animated diagram. On the left is AWS: a flag deployment in AppConfig sends an event to the queue, and AppConfig gives a session token and flag data when asked. In the middle is the Spring Boot service, whose code is the excerpts in impl/: listener, poller, polling task, flag state and observers. The listener ignores an event whose IDs do not match. The poller calls cancel on the session in progress, asks AppConfig for a session token and starts a polling task. The polling task asks AppConfig for flag data. New data replaces the flag state in memory and the observers get the new state. The task waits and asks again, and polling ends on an empty response. The cancel cuts the wait short and ends the loop. These are design notes with code excerpts that do not build as a standalone project.">
   </picture>
 </p>
 
@@ -121,7 +121,7 @@ sequenceDiagram
     end
 ```
 
-Known gap: cancelling a session interrupts its thread, but the polling loop in [AppConfigPollingTask](impl/AppConfigPollingTask.java) does not exit on interrupt.
+Cancelling a session interrupts its thread, and the polling loop in [AppConfigPollingTask](impl/AppConfigPollingTask.java) ends.
 
 ## AppConfig resources
 

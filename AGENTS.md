@@ -45,4 +45,4 @@ Design notes on feature flags with AWS AppConfig, for a Spring Boot service on E
 
 ## Pointers
 
-- `README.md`: the design notes, the sequence diagram and the known gap in the polling loop.
+- `README.md`: the design notes, the sequence diagram and how a cancel ends the polling loop.
