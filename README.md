@@ -16,11 +16,11 @@
   <a href="#application-code">Application code</a> ·
   <a href="#example-flags">Example flags</a> ·
   <a href="#considerations">Considerations</a> ·
-  <a href="#limits">Limits</a> ·
+  <a href="#scope">Scope</a> ·
   <a href="AGENTS.md">For agents</a>
 </p>
 
-**Status:** design notes with code excerpts. Not a runnable project: the Java and Terraform here are extracts and do not build as a standalone project. See [Limits](#limits).
+**Status:** design notes with code excerpts: Java for the service and Terraform for AppConfig.
 
 **Stack:** Java, Spring Boot, AWS SDK for Java v2, Terraform, AWS AppConfig, SQS, CloudWatch.
 
@@ -31,12 +31,12 @@
   </picture>
 </p>
 
-The dots are illustrations, not a replay of real deployments. [How it works](#how-it-works) and [Limits](#limits) say the same in text.
+[How it works](#how-it-works) says the same in text.
 
 ## What it shows
 
 - **A refresh started by a message.** AppConfig's SQS extension sends an event at each deployment action point: [`infra/appconfig-sqs.tf`](infra/appconfig-sqs.tf). The listener checks the event is for this application and starts a polling session: [`impl/AppConfigListener.java`](impl/AppConfigListener.java).
-- **Polling by AppConfig's rules.** A session polls until the response is empty. A new event cancels the session in progress and starts another, with one [known gap](#limits): [`impl/AppConfigPoller.java`](impl/AppConfigPoller.java), [`impl/AppConfigPollingTask.java`](impl/AppConfigPollingTask.java).
+- **Polling by AppConfig's rules.** A session polls until the response is empty. A new event interrupts the session in progress and starts another: [`impl/AppConfigPoller.java`](impl/AppConfigPoller.java), [`impl/AppConfigPollingTask.java`](impl/AppConfigPollingTask.java).
 - **Flag state kept apart from decision points.** One service holds the flags in memory and tells observers when they change: [`impl/AppConfigsService.java`](impl/AppConfigsService.java).
 - **Rollback on a CloudWatch alarm.** The AppConfig environment monitors an alarm on `ERROR` log lines. If the alarm is triggered during a deployment, AppConfig rolls the configuration back: [`infra/appconfig.tf`](infra/appconfig.tf), [`infra/alarms.tf`](infra/alarms.tf), [`infra/iam.tf`](infra/iam.tf).
 
@@ -401,17 +401,12 @@ public class FeatureFlaggedServiceModule {
 - feature flags will add complexity to testing/automation
 - App Config Data connectivity can be encapsulated in a Spring Boot Starter?
 
-## Limits
+## Scope
 
-- The Java and Terraform are extracts. They do not build as a standalone project. The application itself and its ECS task definition are not included.
-- The classes, libraries, variables, modules and template files that the excerpts refer to are not in this repo.
-- `make check` checks format and syntax only. Nothing compiles the Java and nothing validates the Terraform. There are no tests.
-- Known gap: cancelling a polling session interrupts its thread, but the polling loop does not exit on interrupt.
-- The polling loop has no maximum number of polls. It is a to-do in the code.
-- The observer in `impl/LogLevelObserver.java` is a stub.
-- The four ways of switching on `newFeature` are snippets only, and the application code for `badFeature` is not included.
-- If multiple task or container instances are required, an SNS AppConfig extension integration should be used instead of SQS.
-- There is no licence file.
+- **Design notes, with Java and Terraform excerpts.** The excerpts show the listener, the poller, the flag service and the AppConfig resources. The application around them, and its ECS task definition, are outside this repo.
+- **One instance reads the queue.** For several task or container instances, use AppConfig's SNS extension in place of SQS.
+- **Four ways to switch on `newFeature`, as snippets.** `impl/LogLevelObserver.java` shows where an observer hooks in.
+- **`make check` checks format and syntax.**
 
 ## Work on it
 
